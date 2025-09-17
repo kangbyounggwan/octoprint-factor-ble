@@ -1,0 +1,37 @@
+<div id="settings_plugin_factor_ble" class="section">
+  <h3>FACTOR BLE (Debug)</h3>
+
+  <div class="control-group">
+    <label class="control-label">BLE Name</label>
+    <div class="controls">
+      <input type="text" data-bind="value: bleName" />
+    </div>
+  </div>
+
+  <div class="controls">
+    <button class="btn btn-primary" data-bind="click: startBle">Start Advertising</button>
+    <button class="btn" data-bind="click: stopBle">Stop</button>
+    <button class="btn" data-bind="click: getStatus">Status</button>
+  </div>
+
+  <hr/>
+
+  <div class="controls">
+    <button class="btn" data-bind="click: scanWifi">Wi-Fi Scan</button>
+    <ul data-bind="foreach: wifiList">
+      <li><code data-bind="text: ssid"></code> (<span data-bind="text: rssi"></span>)</li>
+    </ul>
+    <div>
+      <input placeholder="SSID" data-bind="value: ssid"/>
+      <input placeholder="Password" data-bind="value: psk" type="password"/>
+      <button class="btn btn-success" data-bind="click: connectWifi">Connect</button>
+    </div>
+  </div>
+
+  <hr/>
+
+  <div class="controls">
+    <button class="btn" data-bind="click: getFw">Get FW (M115)</button>
+    <pre data-bind="text: JSON.stringify(fw(), null, 2)"></pre>
+  </div>
+</div>

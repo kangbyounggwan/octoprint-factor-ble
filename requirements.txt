@@ -1,0 +1,2 @@
+OctoPrint>=1.4.0
+bleak>=0.19.0
