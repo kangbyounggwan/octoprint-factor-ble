@@ -23,7 +23,7 @@ plugin_ignored_packages = []
 plugin_additional_setup_parameters = {}
 
 setup(
-    name="octoprint-%s" % plugin_identifier,
+    name=".".join(["octoprint", plugin_identifier]),
     version=plugin_version,
     description=plugin_description,
     author=plugin_author,
@@ -31,10 +31,12 @@ setup(
     url=plugin_url,
     license=plugin_license,
     packages=[plugin_package],
+    package_data={plugin_package: []},
     include_package_data=True,
-    package_data={plugin_package: ["templates/*", "static/js/*"]},
     install_requires=plugin_requires,
     entry_points={
-        "octoprint.plugin": ["%s = %s" % (plugin_identifier, plugin_package)]
+        "octoprint.plugin": [
+            "{} = {}:FactorBlePlugin".format(plugin_identifier, plugin_package)
+        ]
     },
 )

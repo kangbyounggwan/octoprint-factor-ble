@@ -1,161 +1,92 @@
 # -*- coding: utf-8 -*-
-"""
-BLE GATT 서버 구현
+import json
+from bluezero import peripheral
 
-Factor 프린터와의 BLE 통신을 위한 GATT 서버
-광고 및 특성 관리를 담당합니다.
-"""
+# 간단한 FACTOR 서비스/특성 UUID (고정 예시)
+FACTOR_SVC = '0000FA00-0000-1000-8000-00805F9B34FB'
+CHAR_CTRL  = '0000FA01-0000-1000-8000-00805F9B34FB'  # Write (명령 입력)
+CHAR_DATA  = '0000FA02-0000-1000-8000-00805F9B34FB'  # Notify (응답 출력)
+CHAR_INFO  = '0000FA03-0000-1000-8000-00805F9B34FB'  # Read (정적 정보)
 
-import asyncio
-import logging
-from typing import Optional, Dict, Any
+class FactorBLE:
+    """
+    BlueZ D-Bus 기반 GATT Peripheral(광고 포함).
+    on_command_cb(op:str, payload:dict) -> dict  형태의 콜백으로 명령 처리.
+    """
+    def __init__(self, logger, on_command_cb):
+        self.log = logger
+        self.on_command_cb = on_command_cb
+        self.app = None
+        self._data_char = None
 
-try:
-    from bleak import BleakGATTCharacteristic, BleakGATTServer
-    from bleak.backends.characteristic import BleakGATTCharacteristic
-    from bleak.backends.service import BleakGATTService
-except ImportError:
-    BleakGATTServer = None
-    BleakGATTCharacteristic = None
-    BleakGATTService = None
-
-
-class BLEServer:
-    """BLE GATT 서버 클래스"""
-
-    def __init__(self, logger: Optional[logging.Logger] = None):
-        self.logger = logger or logging.getLogger(__name__)
-        self.server: Optional[BleakGATTServer] = None
-        self.is_running = False
-        self.services = {}
-        self.characteristics = {}
-        
-        # Factor BLE 서비스 UUID
-        self.FACTOR_SERVICE_UUID = "12345678-1234-1234-1234-123456789abc"
-        
-        # Factor BLE 특성 UUID들
-        self.COMMAND_CHAR_UUID = "12345678-1234-1234-1234-123456789abd"
-        self.STATUS_CHAR_UUID = "12345678-1234-1234-1234-123456789abe"
-        self.DATA_CHAR_UUID = "12345678-1234-1234-1234-123456789abf"
-
-    async def start(self, device_name: str = "FactorBLE", advertising_interval: int = 100):
-        """BLE 서버 시작"""
-        if BleakGATTServer is None:
-            self.logger.error("bleak 라이브러리가 설치되지 않았습니다.")
-            return False
-
+    # ---- GATT 콜백들 ----
+    def _ctrl_write(self, value: bytes, options):
+        # 안드 → 서버 명령(JSON)
         try:
-            self.logger.info(f"BLE 서버 시작: {device_name}")
-            
-            # GATT 서버 생성
-            self.server = BleakGATTServer()
-            
-            # 서비스 및 특성 추가
-            await self._setup_services()
-            
-            # 광고 시작
-            await self.server.start_advertising(
-                device_name=device_name,
-                service_uuids=[self.FACTOR_SERVICE_UUID],
-                advertising_interval=advertising_interval
-            )
-            
-            self.is_running = True
-            self.logger.info("BLE 서버가 성공적으로 시작되었습니다.")
-            return True
-            
+            msg = json.loads(value.decode('utf-8'))
         except Exception as e:
-            self.logger.error(f"BLE 서버 시작 실패: {e}")
-            return False
-
-    async def stop(self):
-        """BLE 서버 중지"""
-        if self.server and self.is_running:
-            try:
-                self.logger.info("BLE 서버 중지 중...")
-                await self.server.stop_advertising()
-                await self.server.stop()
-                self.is_running = False
-                self.logger.info("BLE 서버가 중지되었습니다.")
-            except Exception as e:
-                self.logger.error(f"BLE 서버 중지 실패: {e}")
-
-    async def restart(self):
-        """BLE 서버 재시작"""
-        await self.stop()
-        await asyncio.sleep(1)  # 잠시 대기
-        await self.start()
-
-    async def _setup_services(self):
-        """GATT 서비스 및 특성 설정"""
-        if not self.server:
+            self._notify({"ok": False, "error": f"bad json: {e}"})
             return
 
         try:
-            # Factor 서비스 추가
-            service = await self.server.add_service(self.FACTOR_SERVICE_UUID)
-            self.services[self.FACTOR_SERVICE_UUID] = service
-            
-            # 명령 특성 (쓰기 가능)
-            command_char = await service.add_characteristic(
-                self.COMMAND_CHAR_UUID,
-                properties=["write", "write-without-response"],
-                value=b""
-            )
-            self.characteristics[self.COMMAND_CHAR_UUID] = command_char
-            
-            # 상태 특성 (읽기 가능)
-            status_char = await service.add_characteristic(
-                self.STATUS_CHAR_UUID,
-                properties=["read", "notify"],
-                value=b"ready"
-            )
-            self.characteristics[self.STATUS_CHAR_UUID] = status_char
-            
-            # 데이터 특성 (읽기/쓰기 가능)
-            data_char = await service.add_characteristic(
-                self.DATA_CHAR_UUID,
-                properties=["read", "write", "notify"],
-                value=b""
-            )
-            self.characteristics[self.DATA_CHAR_UUID] = data_char
-            
-            self.logger.info("GATT 서비스 및 특성이 설정되었습니다.")
-            
+            op = msg.get("op")
+            res = self.on_command_cb(op, msg)  # 플러그인 본체 쪽으로 위임
+            if res is None:
+                res = {"ok": True, "op": op}
         except Exception as e:
-            self.logger.error(f"GATT 서비스 설정 실패: {e}")
+            res = {"ok": False, "op": msg.get("op"), "error": str(e)}
+        self._notify(res)
 
-    async def send_notification(self, characteristic_uuid: str, data: bytes):
-        """특성 알림 전송"""
-        if not self.is_running or characteristic_uuid not in self.characteristics:
-            return False
-            
+    def _info_read(self):
+        # 정적 정보 리드(간단)
+        info = {"name": "FACTOR BLE", "ver": "0.1.0", "svc": FACTOR_SVC}
+        return json.dumps(info).encode("utf-8")
+
+    def _notify(self, obj: dict):
         try:
-            char = self.characteristics[characteristic_uuid]
-            await char.notify(data)
-            return True
+            if self._data_char:
+                # bluezero: notify 구독중이면 set_value가 통지 전송됨
+                self._data_char.set_value(json.dumps(obj).encode("utf-8"))
         except Exception as e:
-            self.logger.error(f"알림 전송 실패: {e}")
-            return False
+            self.log.warning(f"[BLE] notify failed: {e}")
 
-    async def update_characteristic_value(self, characteristic_uuid: str, value: bytes):
-        """특성 값 업데이트"""
-        if not self.is_running or characteristic_uuid not in self.characteristics:
-            return False
-            
-        try:
-            char = self.characteristics[characteristic_uuid]
-            char.value = value
-            return True
-        except Exception as e:
-            self.logger.error(f"특성 값 업데이트 실패: {e}")
-            return False
+    # ---- 시작/종료 ----
+    def start(self, local_name="FACTOR-PI"):
+        svc = peripheral.Service(FACTOR_SVC)
 
-    def get_status(self) -> Dict[str, Any]:
-        """서버 상태 반환"""
-        return {
-            "is_running": self.is_running,
-            "services_count": len(self.services),
-            "characteristics_count": len(self.characteristics),
-            "device_name": "FactorBLE"
-        }
+        ctrl = peripheral.Characteristic(
+            CHAR_CTRL,
+            props=['write', 'write-without-response'],
+            write_callback=self._ctrl_write
+        )
+        data = peripheral.Characteristic(
+            CHAR_DATA,
+            props=['notify']
+        )
+        info = peripheral.Characteristic(
+            CHAR_INFO,
+            props=['read'],
+            read_callback=lambda: self._info_read()
+        )
+
+        svc.add_characteristic(ctrl)
+        svc.add_characteristic(data)
+        svc.add_characteristic(info)
+
+        self._data_char = data
+        self.app = peripheral.Peripheral(
+            adapter_addr=None,   # 기본 어댑터 자동 선택 (hci0)
+            local_name=local_name,
+            services=[svc]
+        )
+        self.app.publish()  # 광고 시작 + GATT 등록
+        self.log.info("[BLE] advertising started (%s)", local_name)
+
+    def stop(self):
+        if self.app:
+            try:
+                self.app.unpublish()
+            except Exception:
+                pass
+            self.app = None
+            self._data_char = None
